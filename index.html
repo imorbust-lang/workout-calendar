@@ -227,19 +227,13 @@ function nextStart(e){
 const BIG=/squat|deadlift|leg press|hip thrust|rdl/i;
 const REPS=7,STEP=10;   // every new session: 7 reps, each set 10 lb heavier than the one before
 function recommend(name,date){
-  const h=history(name,date).find(x=>nextStart(x.e)!=null||x.e.sets.some(s=>s.ar!=null));
-  let start=null,n=3;
-  if(h){
-    n=Math.max(3,h.e.sets.length);
-    start=nextStart(h.e);
-    if(start==null){
-      // no next start weight saved: use last session's first set, +5 (+10 for big lifts) if every target was hit
-      const s0=h.e.sets[0],w=s0?.aw??s0?.tw;
-      const hit=h.e.sets.every(s=>s.ar!=null&&s.tr!=null&&s.ar>=s.tr);
-      if(w!=null)start=hit&&w>0?w+(BIG.test(name)?10:5):w;
-    }
-  }
-  return Array.from({length:n},(_,i)=>({tw:start==null?null:start+STEP*i,tr:REPS,aw:null,ar:null,done:false}));
+  const h=history(name,date).find(x=>nextStart(x.e)!=null||x.e.sets.some(s=>s.ar!=null||s.tw!=null));
+  if(!h)return Array.from({length:3},()=>({tw:null,tr:REPS,aw:null,ar:null,done:false}));
+  const n=Math.max(3,h.e.sets.length),start=nextStart(h.e);
+  // no next start weight saved: reuse last session's weights exactly
+  if(start==null)return Array.from({length:n},(_,i)=>{const s=h.e.sets[i]||h.e.sets[h.e.sets.length-1];
+    return{tw:s?.aw??s?.tw??null,tr:REPS,aw:null,ar:null,done:false}});
+  return Array.from({length:n},(_,i)=>({tw:start+STEP*i,tr:REPS,aw:null,ar:null,done:false}));
 }
 function lastLine(name,date){
   const h=lastDone(name,date);if(!h)return"";

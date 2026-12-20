@@ -225,22 +225,21 @@ function nextStart(e){
   return m?+m[1]:null;
 }
 const BIG=/squat|deadlift|leg press|hip thrust|rdl/i;
+const REPS=7,STEP=10;   // every new session: 7 reps, each set 10 lb heavier than the one before
 function recommend(name,date){
   const h=history(name,date).find(x=>nextStart(x.e)!=null||x.e.sets.some(s=>s.ar!=null));
-  if(h&&nextStart(h.e)!=null){
-    // start set 1 at the chosen weight and keep the same step between sets as last time
-    const N=nextStart(h.e),src=h.e.sets.slice(0,Math.max(3,h.e.sets.length));
-    const w0=src[0]?.aw??src[0]?.tw;
-    return src.map(s=>{const w=s.aw??s.tw;
-      return{tw:w0==null||w==null?N:Math.max(0,w+(N-w0)),tr:s.tr??10,aw:null,ar:null,done:false}});
+  let start=null,n=3;
+  if(h){
+    n=Math.max(3,h.e.sets.length);
+    start=nextStart(h.e);
+    if(start==null){
+      // no next start weight saved: use last session's first set, +5 (+10 for big lifts) if every target was hit
+      const s0=h.e.sets[0],w=s0?.aw??s0?.tw;
+      const hit=h.e.sets.every(s=>s.ar!=null&&s.tr!=null&&s.ar>=s.tr);
+      if(w!=null)start=hit&&w>0?w+(BIG.test(name)?10:5):w;
+    }
   }
-  if(!h)return[0,1,2].map(()=>({tw:null,tr:10,aw:null,ar:null,done:false}));
-  const inc=BIG.test(name)?10:5;
-  return h.e.sets.slice(0,Math.max(3,h.e.sets.length)).map(s=>{
-    const w=s.aw??s.tw, hit=s.ar!=null&&s.tr!=null&&s.ar>=s.tr;
-    const tw=w==null?null:(hit&&w>0?w+inc:w);
-    return{tw,tr:s.tr??10,aw:null,ar:null,done:false};
-  });
+  return Array.from({length:n},(_,i)=>({tw:start==null?null:start+STEP*i,tr:REPS,aw:null,ar:null,done:false}));
 }
 function lastLine(name,date){
   const h=lastDone(name,date);if(!h)return"";
@@ -346,7 +345,7 @@ $("list").addEventListener("click",ev=>{
       if(f==="ar")s.done=true;
       if(f==="aw"&&s.ar==null){}}
     if(act==="done"){s.done=!s.done;if(s.done){if(s.ar==null)s.ar=s.tr;if(s.aw==null)s.aw=s.tw}}
-    if(act==="addset"){const l=e.sets[e.sets.length-1]||{tw:null,tr:10};e.sets.push({tw:l.tw,tr:l.tr,aw:null,ar:null,done:false})}
+    if(act==="addset"){const l=e.sets[e.sets.length-1]||{tw:null,tr:REPS};e.sets.push({tw:l.tw==null?null:l.tw+STEP,tr:l.tr,aw:null,ar:null,done:false})}
     if(act==="rmset"&&e.sets.length>1)e.sets.pop();
     if(act==="ninc"||act==="ndec"){const cur=e.next??nextStart(e)??e.sets[0]?.aw??e.sets[0]?.tw;
       e.next=cur==null?(act==="ninc"?5:0):Math.max(0,cur+(e.next==null&&nextStart(e)==null?0:(act==="ninc"?5:-5)))}

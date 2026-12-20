@@ -84,6 +84,9 @@ h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;margin:0;line-height:1
 .chk{height:60px;border-radius:12px;background:var(--bg);font-size:28px;color:var(--mute);font-weight:700}
 .chk.on{background:var(--done);color:#fff}
 .exf{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+.nextrow{display:grid;grid-template-columns:1fr minmax(150px,220px);gap:10px;align-items:center;margin-top:12px;padding:10px 12px;border-radius:14px;background:var(--bg)}
+.nextrow b{display:block;font-size:17px}.nextrow small{color:var(--mute);font-size:14px}
+.nextrow .step{background:#fff;grid-template-columns:48px minmax(0,1fr) 48px;height:56px}.nextrow .step button{display:block}.nextrow .step input{font-size:24px}
 .ghost{min-height:52px;padding:0 18px;border-radius:12px;border:1px solid var(--line);font-weight:600;font-size:17px}
 .ghost.del{color:var(--red);margin-left:auto}
 .add{padding:12px clamp(16px,1.8vw,30px) 0}
@@ -215,9 +218,22 @@ function history(name,before){
 function lastDone(name,before){
   return history(name,before).find(h=>h.e.sets.some(s=>s.ar!=null));
 }
+/* "Next start" weight: what set 1 should start at next session. Spreadsheet imports keep it in the note. */
+function nextStart(e){
+  if(e.next!=null)return e.next;
+  const m=/Next(?: start)?: ?(\d+(?:\.\d+)?)/.exec(e.note||"");
+  return m?+m[1]:null;
+}
 const BIG=/squat|deadlift|leg press|hip thrust|rdl/i;
 function recommend(name,date){
-  const h=lastDone(name,date);
+  const h=history(name,date).find(x=>nextStart(x.e)!=null||x.e.sets.some(s=>s.ar!=null));
+  if(h&&nextStart(h.e)!=null){
+    // start set 1 at the chosen weight and keep the same step between sets as last time
+    const N=nextStart(h.e),src=h.e.sets.slice(0,Math.max(3,h.e.sets.length));
+    const w0=src[0]?.aw??src[0]?.tw;
+    return src.map(s=>{const w=s.aw??s.tw;
+      return{tw:w0==null||w==null?N:Math.max(0,w+(N-w0)),tr:s.tr??10,aw:null,ar:null,done:false}});
+  }
   if(!h)return[0,1,2].map(()=>({tw:null,tr:10,aw:null,ar:null,done:false}));
   const inc=BIG.test(name)?10:5;
   return h.e.sets.slice(0,Math.max(3,h.e.sets.length)).map(s=>{
@@ -293,6 +309,10 @@ function renderPanel(){
       <div class="sets"><span></span><span class="lab t">Target lb</span><span class="lab t">Target reps</span><span class="lab a">Actual lb</span><span class="lab a">Actual reps</span><span></span>
       ${e.sets.map((s,i)=>`<span class="sn">${i+1}</span>${stepper("t","tw",s.tw,i,e.id,5,"target weight")}${stepper("t","tr",s.tr,i,e.id,1,"target reps")}${stepper("a","aw",s.aw,i,e.id,5,"actual weight")}${stepper("a","ar",s.ar,i,e.id,1,"actual reps")}<button class="chk${s.done?" on":""}" data-act="done" data-e="${e.id}" data-i="${i}" aria-label="Set ${i+1} done">✓</button>`).join("")}
       </div>
+      <div class="nextrow"><div><b>Next start weight</b><small>Set 1 starts here next time</small></div>
+        <div class="step a"><button data-act="ndec" data-e="${e.id}" aria-label="Lower next start weight">−</button>
+        <input inputmode="decimal" type="number" value="${e.next??""}" placeholder="${esc(nextStart(e)??"–")}" data-e="${e.id}" data-f="next" aria-label="Next start weight" id="in-${e.id}-next">
+        <button data-act="ninc" data-e="${e.id}" aria-label="Raise next start weight">+</button></div></div>
       <div class="exf"><button class="ghost" data-act="addset" data-e="${e.id}">+ Set</button><button class="ghost" data-act="rmset" data-e="${e.id}">− Set</button><button class="ghost del" data-act="rmex" data-e="${e.id}">Remove</button></div>
     </div></div>`}).join(""):`<p class="empty">No exercises on this day yet.</p>`;
   const have=new Set(day.ex.map(e=>e.name.toLowerCase()));
@@ -328,6 +348,8 @@ $("list").addEventListener("click",ev=>{
     if(act==="done"){s.done=!s.done;if(s.done){if(s.ar==null)s.ar=s.tr;if(s.aw==null)s.aw=s.tw}}
     if(act==="addset"){const l=e.sets[e.sets.length-1]||{tw:null,tr:10};e.sets.push({tw:l.tw,tr:l.tr,aw:null,ar:null,done:false})}
     if(act==="rmset"&&e.sets.length>1)e.sets.pop();
+    if(act==="ninc"||act==="ndec"){const cur=e.next??nextStart(e)??e.sets[0]?.aw??e.sets[0]?.tw;
+      e.next=cur==null?(act==="ninc"?5:0):Math.max(0,cur+(e.next==null&&nextStart(e)==null?0:(act==="ninc"?5:-5)))}
     if(act==="rmex")d.ex=d.ex.filter(x=>x.id!==eid);
   });
   renderAll();
@@ -335,6 +357,7 @@ $("list").addEventListener("click",ev=>{
 $("list").addEventListener("change",ev=>{
   const t=ev.target;if(t.tagName!=="INPUT")return;
   const eid=t.dataset.e,i=+t.dataset.i,f=t.dataset.f;
+  if(f==="next"){mutate(ui.sel,d=>{const e=d.ex.find(x=>x.id===eid);if(e)e.next=num(t.value)});return}
   mutate(ui.sel,d=>{const s=d.ex.find(x=>x.id===eid)?.sets[i];if(!s)return;s[f]=num(t.value);if(f==="ar"&&s[f]!=null)s.done=true});
   renderCal();
 });

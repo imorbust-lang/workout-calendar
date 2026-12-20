@@ -134,7 +134,8 @@ h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;margin:0;line-height:1
       <div class="days" id="days"></div>
     </div>
     <div class="foot"><div class="status" id="status">Saved on this device</div>
-      <button class="pill sm" id="bk">Back up</button><label class="pill sm" for="rs">Restore<input type="file" id="rs" accept=".json,application/json" hidden></label></div>
+      <button class="pill sm" id="bk">Back up</button><label class="pill sm" for="rs">Restore<input type="file" id="rs" accept=".json,application/json" hidden></label>
+      <form class="addrow" id="histf" hidden style="flex-basis:100%"><input id="histpw" type="password" autocomplete="off" placeholder="Passcode to load your past workouts"><button class="solid">Load</button></form></div>
   </section>
   <section class="panel" aria-label="Selected day">
     <div class="phead">
@@ -431,6 +432,30 @@ $("rs").onchange=async e=>{
   catch(err){toast("That file isn't a workout backup")}
   e.target.value="";
 };
+/* one-time import of past workouts from the old spreadsheet. The file is encrypted,
+   so only someone with the passcode can read it. Never overwrites a day already logged. */
+const HIST="history-import-v1";
+const b64=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+let histFile=null;
+if(!localStorage.getItem(HIST)&&window.crypto?.subtle){
+  fetch("history.enc.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(f=>{if(f&&f.ct){histFile=f;$("histf").hidden=false}}).catch(()=>{});
+}
+$("histf").addEventListener("submit",async e=>{
+  e.preventDefault();if(!histFile)return;
+  const pw=$("histpw").value.trim().toLowerCase();if(!pw)return;
+  let data;
+  try{
+    const base=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveKey"]);
+    const k=await crypto.subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",salt:b64(histFile.salt),iterations:histFile.iter},base,{name:"AES-GCM",length:256},false,["decrypt"]);
+    data=JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:b64(histFile.iv)},k,b64(histFile.ct))));
+  }catch(err){toast("That passcode didn't work. Check it and try again.");return}
+  let n=0;
+  for(const[k,d]of Object.entries(data.days||{})){
+    if(/^\d{4}-\d\d-\d\d$/.test(k)&&Array.isArray(d?.ex)&&!(days[k]&&days[k].ex.length)){days[k]=d;n++}
+  }
+  cache();localStorage.setItem(HIST,"done");$("histf").hidden=true;$("histpw").value="";
+  renderAll();toast("Added "+n+" past workout days from your spreadsheet");
+});
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(()=>{});
 
 /* keep "today" right on a screen that stays on for days */

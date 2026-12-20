@@ -31,3 +31,10 @@ An iOS Shortcut (Dictate Text → URL Encode → Open URLs) makes "Hey Siri, gym
 
 The selected day, open exercise and undo history carry over from one command to the next.
 iOS opens shortcut links in Safari, not in the Home Screen app, so use the app in Safari when using Siri.
+
+## Automatic cloud backup
+
+**Cloud backup** in the footer saves all workouts to `backups/YYYY-MM-DD.json` in a private
+GitHub repo a few seconds after every change (one file per day, so older days stay as history).
+It needs a fine-grained GitHub token with Contents read/write on that repo only; the token stays on
+the device. **Restore from cloud** loads the newest backup, keeping any day the device has more sets done on.

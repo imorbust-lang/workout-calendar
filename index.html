@@ -110,7 +110,8 @@ h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;margin:0;line-height:1
 .toast{position:fixed;left:50%;bottom:120px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:14px 14px 14px 22px;border-radius:14px;display:flex;gap:16px;align-items:center;font-size:20px;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.25);z-index:9;max-width:92vw}
 .toast[hidden]{display:none}
 .toast button{background:var(--red);color:#fff;border-radius:10px;min-height:48px;padding:0 16px}
-.status{font-size:14px;opacity:.85;flex:1}.foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.pill.sm{min-height:44px;font-size:16px;display:inline-grid;place-items:center;cursor:pointer}
+.cloudf{flex-basis:100%;display:grid;gap:8px}.cloudf p{margin:0;font-size:14px;opacity:.9}.cloudf input{min-height:48px;border-radius:12px;border:0;padding:0 14px;font-size:17px}.cbrow{display:flex;gap:8px;flex-wrap:wrap}.cbrow .solid{min-height:44px;padding:0 16px;border-radius:12px}
+.status{font-size:14px;opacity:.85;flex:1 1 100%}.foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.pill.sm{min-height:44px;font-size:16px;display:inline-grid;place-items:center;cursor:pointer}
 .fs{font-size:16px}
 @media(max-width:900px){.app{grid-template-columns:1fr;height:auto}.cal{min-height:560px}.panel{overflow:visible}.list{overflow:visible}
 .sets{grid-template-columns:30px repeat(4,minmax(0,1fr)) 48px;gap:6px}.step{grid-template-columns:28px minmax(0,1fr) 28px;height:52px}.step input{font-size:20px}.step button{font-size:20px}.chk{height:52px}
@@ -138,6 +139,13 @@ h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;margin:0;line-height:1
     </div>
     <div class="foot"><div class="status" id="status">Saved on this device</div>
       <button class="pill sm" id="bk">Back up</button><label class="pill sm" for="rs">Restore<input type="file" id="rs" accept=".json,application/json" hidden></label>
+      <button class="pill sm" id="cloud">Cloud backup</button>
+      <form class="cloudf" id="cloudf" hidden>
+        <p>Backs up to a private GitHub repo after every change, one file per day.</p>
+        <input id="cbrepo" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="your-name/workout-backups" aria-label="Backup repo">
+        <input id="cbtok" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="GitHub token (github_pat_…)" aria-label="GitHub token">
+        <div class="cbrow"><button class="solid">Save &amp; back up now</button><button type="button" class="pill sm" id="cbget">Restore from cloud</button><button type="button" class="pill sm" id="cboff">Turn off</button></div>
+      </form>
       <form class="addrow" id="histf" hidden style="flex-basis:100%"><input id="histpw" type="password" autocomplete="off" inputmode="numeric" placeholder="Passcode to load your past workouts"><button class="solid">Load</button></form></div>
   </section>
   <section class="panel" aria-label="Selected day">
@@ -186,11 +194,14 @@ const UI="wall-ui-v1",UNDO="wall-undo-v1";
 try{const u=JSON.parse(localStorage.getItem(UI)||"null");
   if(u&&Date.now()-u.t<6*3600e3&&/^\d{4}-\d\d-\d\d$/.test(u.sel)){ui.sel=u.sel;ui.month=u.sel.slice(0,7);ui.open=u.open||null}}catch(e){}
 try{undoStack=JSON.parse(localStorage.getItem(UNDO)||"[]")||[]}catch(e){undoStack=[]}
+const CB="wall-cloud-v1";   // cloud backup settings, see "automatic cloud backup" below
+let cb=null,cbBusy=false,cbAgain=false,cbTimer=null;
+try{cb=JSON.parse(localStorage.getItem(CB)||"null")}catch(e){}
 function keepUi(){try{localStorage.setItem(UI,JSON.stringify({sel:ui.sel,open:ui.open,t:Date.now()}))}catch(e){}}
 function keepUndo(){try{localStorage.setItem(UNDO,JSON.stringify(undoStack.slice(-30)))}catch(e){}}
 
 
-function cache(){try{localStorage.setItem(LS,JSON.stringify(days))}catch(e){}}
+function cache(){try{localStorage.setItem(LS,JSON.stringify(days))}catch(e){}backupSoon()}
 function getDay(k){return days[k]||{date:k,ex:[]}}
 
 /* ---------- saving ---------- */
@@ -576,6 +587,78 @@ addEventListener("storage",e=>{
   try{days=JSON.parse(e.newValue||"{}")||{}}catch(err){return}
   renderAll();
 });
+/* ---------- automatic cloud backup ----------
+   Safari can clear a site's data, so after every change (and at least once a day) the app
+   saves everything to backups/YYYY-MM-DD.json in a private GitHub repo the owner chose.
+   The token stays on this device and only needs Contents read/write on that one repo. */
+const DEF_REPO="imorbust-lang/workout-backups";
+const b64utf8=t=>{const b=new TextEncoder().encode(t);let s="";for(let i=0;i<b.length;i+=0x8000)s+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));return btoa(s)};
+const fromB64utf8=t=>new TextDecoder().decode(b64(t.replace(/\s/g,"")));
+function cbStatus(t){$("status").textContent=t}
+function cbShow(){
+  if(!cb){cbStatus("Saved on this device");return}
+  const d=cb.last?new Date(cb.last):null;
+  cbStatus(cb.err?"Cloud backup failed: "+cb.err:d?"Backed up "+(key(d)===key(new Date())?"today ":d.toLocaleDateString(undefined,{month:"short",day:"numeric"})+" ")+d.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"}):"Cloud backup on");
+}
+function cbKeep(){try{cb?localStorage.setItem(CB,JSON.stringify(cb)):localStorage.removeItem(CB)}catch(e){}}
+async function gh(path,opts={}){
+  const r=await fetch("https://api.github.com/repos/"+cb.repo+path,{...opts,cache:"no-store",headers:{Authorization:"Bearer "+cb.tok,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28",...(opts.headers||{})}});
+  if(r.status===401)throw new Error("the token was refused. Make a new one.");
+  if(r.status===403)throw new Error("the token can't write to "+cb.repo+".");
+  if(r.status===404&&opts.method==="PUT")throw new Error("can't find "+cb.repo+".");
+  return r;
+}
+async function backupNow(){
+  if(!cb)return;
+  if(cbBusy){cbAgain=true;return}
+  cbBusy=true;
+  try{
+    const body=JSON.stringify({app:"workout",version:1,saved:new Date().toISOString(),days},null,1);
+    const path="/contents/backups/"+key(new Date())+".json";
+    for(let tries=0;;tries++){   // another open tab may have saved the same file a moment ago: retry once
+      const cur=await gh(path);let sha;
+      if(cur.ok)sha=(await cur.json()).sha;else if(cur.status!==404)throw new Error("GitHub said "+cur.status+".");
+      const r=await gh(path,{method:"PUT",body:JSON.stringify({message:"Workout backup "+key(new Date()),content:b64utf8(body),...(sha?{sha}:{})})});
+      if(r.ok)break;
+      if((r.status===409||r.status===422)&&tries<1)continue;
+      throw new Error("GitHub said "+r.status+".");
+    }
+    cb.last=Date.now();cb.err=null;
+  }catch(err){cb.err=navigator.onLine===false?"no internet. Will retry.":(err.message||"network error. Will retry.")}
+  cbBusy=false;cbKeep();cbShow();
+  if(cbAgain){cbAgain=false;backupNow()}
+}
+function backupSoon(){if(!cb)return;clearTimeout(cbTimer);cbTimer=setTimeout(backupNow,5000)}
+async function restoreCloud(){
+  if(!cb){toast("Turn on cloud backup first");return}
+  try{
+    const r=await gh("/contents/backups");if(r.status===404){toast("No cloud backups yet");return}
+    if(!r.ok)throw new Error("GitHub said "+r.status+".");
+    const files=(await r.json()).filter(f=>/^\d{4}-\d\d-\d\d\.json$/.test(f.name)).sort((a,b)=>a.name<b.name?-1:1);
+    if(!files.length){toast("No cloud backups yet");return}
+    const f=await(await gh("/contents/backups/"+files[files.length-1].name)).json();
+    const data=JSON.parse(f.content?fromB64utf8(f.content):await(await fetch(f.download_url,{headers:{Authorization:"Bearer "+cb.tok}})).text());
+    const d=data.days||{};let n=0;
+    // keep any day this device has with more done sets than the backup
+    const doneN=x=>(x?.ex||[]).reduce((a,e)=>a+e.sets.filter(s=>s.done).length,0)+(x?.ex||[]).length/1000;
+    for(const[k,v]of Object.entries(d)){if(/^\d{4}-\d\d-\d\d$/.test(k)&&Array.isArray(v?.ex)&&doneN(v)>=doneN(days[k])){days[k]=v;n++}}
+    cache();renderAll();toast("Restored "+n+(n===1?" day":" days")+" from your "+files[files.length-1].name.slice(0,10)+" backup");
+  }catch(err){toast("Couldn't restore: "+(err.message||"network error"))}
+}
+$("cloud").onclick=()=>{const f=$("cloudf");f.hidden=!f.hidden;if(!f.hidden){$("cbrepo").value=cb?.repo||DEF_REPO;$("cbtok").value=cb?.tok||""}};
+$("cloudf").addEventListener("submit",e=>{e.preventDefault();
+  const repo=$("cbrepo").value.trim().replace(/^https?:\/\/github\.com\//,"").replace(/\/$/,""),tok=$("cbtok").value.trim();
+  if(!/^[\w.-]+\/[\w.-]+$/.test(repo)){toast("Repo should look like name/workout-backups");return}
+  if(!tok){toast("Paste your GitHub token first");return}
+  cb={repo,tok,last:null,err:null};cbKeep();$("cloudf").hidden=true;cbStatus("Backing up…");backupNow().then(()=>toast(cb.err?"Backup failed: "+cb.err:"Cloud backup is on"));
+});
+$("cbget").onclick=()=>{const repo=$("cbrepo").value.trim(),tok=$("cbtok").value.trim();if(!cb&&repo&&tok){cb={repo,tok,last:null,err:null};cbKeep()}$("cloudf").hidden=true;restoreCloud()};
+$("cboff").onclick=()=>{cb=null;cbKeep();$("cloudf").hidden=true;cbShow();toast("Cloud backup is off")};
+cbShow();
+if(cb&&(!cb.last||key(new Date(cb.last))!==key(new Date())||cb.err))backupSoon();
+addEventListener("online",()=>{if(cb?.err)backupNow()});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden"&&cbTimer){clearTimeout(cbTimer);cbTimer=null;backupNow()}});
+
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(()=>{});
 
 /* keep "today" right on a screen that stays on for days */

@@ -472,6 +472,22 @@ $("histf").addEventListener("submit",async e=>{
   cache();localStorage.setItem(HIST,"done");$("histf").hidden=true;$("histpw").value="";
   renderAll();toast("Added "+n+" past workout days from your spreadsheet");
 });
+/* Siri: the "Log workout" Shortcut opens this page with ?log=<what you said>.
+   Log it once, then drop it from the address so a reload doesn't log it again. */
+{
+  const q=new URLSearchParams(location.search),said=q.get("log");
+  if(said!=null){
+    q.delete("log");
+    window.history.replaceState(null,"",location.pathname+(q.toString()?"?"+q:"")+location.hash);
+    doCommand(said);
+  }
+}
+/* keep other open copies of the app (other Safari tabs) up to date */
+addEventListener("storage",e=>{
+  if(e.key!==LS)return;
+  try{days=JSON.parse(e.newValue||"{}")||{}}catch(err){return}
+  renderAll();
+});
 if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js").catch(()=>{});
 
 /* keep "today" right on a screen that stays on for days */

@@ -153,7 +153,7 @@ h1,h2,h3{font-family:"Barlow Condensed",Barlow,sans-serif;margin:0;line-height:1
     <div class="voice" style="margin-top:12px">
       <button class="mic" id="mic" aria-label="Log a set by voice" hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 15a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v7a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V22h2v-3.1A7 7 0 0 0 19 12h-2Z"/></svg></button>
       <div class="vcol">
-        <p class="heard" id="heard">Say or type: bench press 135 for 7 reps</p>
+        <p class="heard" id="heard">Say or type: bench press 135 for 7 reps, done, tomorrow</p>
         <form id="cmdf"><input id="cmd" placeholder="squats 225 x 5" autocomplete="off"><button class="solid">Log</button></form>
       </div>
     </div>
@@ -180,6 +180,14 @@ try{days=JSON.parse(localStorage.getItem(LS)||"{}")||{}}catch(e){days={}}
 let today=key(new Date());
 let ui={sel:today,month:today.slice(0,7),open:null};
 let db=null,undoStack=[],pending={},timers={};
+/* Siri opens a fresh Safari tab for every command, so remember the selected day,
+   open exercise and undo history on the device for the next command to pick up. */
+const UI="wall-ui-v1",UNDO="wall-undo-v1";
+try{const u=JSON.parse(localStorage.getItem(UI)||"null");
+  if(u&&Date.now()-u.t<6*3600e3&&/^\d{4}-\d\d-\d\d$/.test(u.sel)){ui.sel=u.sel;ui.month=u.sel.slice(0,7);ui.open=u.open||null}}catch(e){}
+try{undoStack=JSON.parse(localStorage.getItem(UNDO)||"[]")||[]}catch(e){undoStack=[]}
+function keepUi(){try{localStorage.setItem(UI,JSON.stringify({sel:ui.sel,open:ui.open,t:Date.now()}))}catch(e){}}
+function keepUndo(){try{localStorage.setItem(UNDO,JSON.stringify(undoStack.slice(-30)))}catch(e){}}
 
 
 function cache(){try{localStorage.setItem(LS,JSON.stringify(days))}catch(e){}}
@@ -189,6 +197,7 @@ function getDay(k){return days[k]||{date:k,ex:[]}}
 function save(k,opts={}){
   if(!opts.noUndo)undoStack.push({k,prev:JSON.stringify(days[k]||null)});
   if(undoStack.length>50)undoStack.shift();
+  keepUndo();
   cache();
   pending[k]=true;
   clearTimeout(timers[k]);
@@ -309,6 +318,7 @@ function renderPanel(){
       <div class="exf"><button class="ghost" data-act="addset" data-e="${e.id}">+ Set</button><button class="ghost" data-act="rmset" data-e="${e.id}">− Set</button><button class="ghost del" data-act="rmex" data-e="${e.id}">Remove</button></div>
     </div></div>`}).join(""):`<p class="empty">No exercises on this day yet.</p>`;
   const have=new Set(day.ex.map(e=>e.name.toLowerCase()));
+  keepUi();
   $("chips").innerHTML=knownNames().filter(n=>!have.has(n.toLowerCase())).slice(0,16).map(n=>`<button class="chip" data-add="${esc(n)}">+ ${esc(n)}</button>`).join("");
 }
 function renderAll(){renderCal();renderPanel()}
@@ -358,7 +368,7 @@ $("list").addEventListener("change",ev=>{
 /* ---------- undo & toast ---------- */
 let tt;
 function toast(msg){$("tmsg").textContent=msg;$("toast").hidden=false;clearTimeout(tt);tt=setTimeout(()=>$("toast").hidden=true,6000)}
-$("undo").onclick=()=>{const u=undoStack.pop();if(!u)return;const p=JSON.parse(u.prev);if(p)days[u.k]=p;else delete days[u.k];save(u.k,{noUndo:true});$("toast").hidden=true;renderAll()};
+$("undo").onclick=()=>{const u=undoStack.pop();if(!u){toast("Nothing to undo");return}keepUndo();const p=JSON.parse(u.prev);if(p)days[u.k]=p;else delete days[u.k];save(u.k,{noUndo:true});$("toast").hidden=true;renderAll()};
 
 /* ---------- voice / typed commands ---------- */
 const WORDS={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
@@ -383,9 +393,87 @@ function matchName(raw){
     if(sc>score){score=sc;best=n}}
   return score>=20?best:raw.trim().replace(/\b\w/g,c=>c.toUpperCase());
 }
+const WEEK=["monday","tuesday","wednesday","thursday","friday","saturday","sunday"];
+const MON=["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+/* "tomorrow", "last friday", "december 22nd", "the 3rd" -> date key, or null */
+function parseDay(t){
+  const s=t.replace(/\b(go|to|show|open|pick|select|switch|jump|me|the|day|of|on|workout|for)\b/g," ").replace(/\s+/g," ").trim();
+  if(/^today$/.test(s))return today;
+  if(/^tomorrow$/.test(s))return addDays(today,1);
+  if(/^yesterday$/.test(s))return addDays(today,-1);
+  if(/^(next|following)$/.test(s)||/^after$/.test(s))return addDays(ui.sel,1);
+  if(/^(previous|prior|before|last)$/.test(s))return addDays(ui.sel,-1);
+  let m=s.match(/^(?:(this|next|last|previous) )?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/);
+  if(m){const now=parse(today),off=(now.getDay()+6)%7;let k=addDays(today,WEEK.indexOf(m[2])-off);
+    // "last friday" = the most recent Friday before today, "next friday" = the first one after today
+    if(m[1]==="next"&&k<=today)k=addDays(k,7);if((m[1]==="last"||m[1]==="previous")&&k>=today)k=addDays(k,-7);return k}
+  m=s.match(/^([a-z]{3})[a-z]* (\d{1,2})(?:st|nd|rd|th)?(?: (\d{4}))?$/)||s.match(/^(\d{1,2})(?:st|nd|rd|th)? ([a-z]{3})[a-z]*(?: (\d{4}))?$/);
+  if(m){let mon=m[1],d=m[2];if(/^\d/.test(mon))[mon,d]=[d,mon];const mi=MON.indexOf(mon);
+    if(mi<0)return null;const y=m[3]?+m[3]:+today.slice(0,4);const dt=new Date(y,mi,+d);return dt.getMonth()===mi?key(dt):null}
+  m=s.match(/^(\d{1,2})(?:st|nd|rd|th)$/);
+  if(m){const[y,mo]=ui.month.split("-").map(Number);const dt=new Date(y,mo-1,+m[1]);return dt.getMonth()===mo-1?key(dt):null}
+  return null;
+}
+function openEx(){const d=getDay(ui.sel);return d.ex.find(e=>e.id===ui.open)||d.ex.find(e=>e.sets.some(s=>!s.done))||null}
+const setTxt=s=>(s.tw!=null?s.tw+" lb × ":"")+(s.tr??"–")+" reps";
+function upNext(){
+  const day=getDay(ui.sel);let e=day.ex.find(x=>x.id===ui.open);
+  if(!e||e.sets.every(s=>s.done))e=day.ex.find(x=>x.sets.some(s=>!s.done));
+  if(!e)return day.ex.length?"All sets done for this day":"No exercises yet. Say: add bench press";
+  const i=e.sets.findIndex(s=>!s.done);return`Next: ${e.name} set ${i+1}, ${setTxt(e.sets[i])}`;
+}
+/* when an exercise's last set is done, open the next one that still has sets to do */
+function moveOnIfDone(id){const ex=getDay(ui.sel).ex,e=ex.find(y=>y.id===id);if(!e||e.sets.some(s=>!s.done))return;
+  const at=ex.indexOf(e),n=[...ex.slice(at+1),...ex.slice(0,at)].find(x=>x.sets.some(s=>!s.done));ui.open=n?n.id:null}
+function findEx(name){const n=matchName(name);return getDay(ui.sel).ex.find(x=>x.name.toLowerCase()===n.toLowerCase())||null}
 function runCommand(text){
-  const t=normalize(text);
-  if(/\bundo\b/.test(t)){$("undo").click();return"Undone"}
+  const t=normalize(text),c=t.trim().replace(/\b(please|hey|ok|okay)\b/g,"").replace(/\s+/g," ").trim();
+  if(/\bundo\b/.test(c)){if(!undoStack.length)return"Nothing to undo";$("undo").click();return"Undone. "+upNext()}
+  // pick a day
+  const dk=parseDay(c);
+  if(dk){ui.sel=dk;ui.month=dk.slice(0,7);ui.open=null;renderAll();const d=getDay(dk);
+    return parse(dk).toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})+(d.ex.length?". "+upNext():". No exercises yet")}
+  if(/^(what'?s next|what next|status|where am i|what now)$/.test(c))return upNext();
+  // finish the current set at its target
+  if(/^(done|next set|set done|finished|finish set|finished set|complete|completed|got it|did it|same|same again)$/.test(c)){
+    const e=openEx();if(!e)return upNext();
+    let i,x0;mutate(ui.sel,d=>{const x=d.ex.find(y=>y.id===e.id);i=x.sets.findIndex(s=>!s.done);if(i<0)return;
+      const s=x.sets[i];s.done=true;if(s.ar==null)s.ar=s.tr;if(s.aw==null)s.aw=s.tw;x0=s});
+    if(i<0){ui.open=null;renderAll();return`${e.name} is already done. `+upNext()}
+    moveOnIfDone(e.id);
+    renderAll();return`${e.name} set ${i+1} done (${x0.aw??"BW"} × ${x0.ar}). `+upNext();
+  }
+  // "did 6" = reps for the current set at its target weight
+  let m=c.match(/^(?:did|got|hit|only) (\d+)$/);
+  if(m)return logSet(c+" reps");
+  // add / remove a set on the open exercise
+  if(/^(add (a |1 |one )?set|another set|1 more set|one more set|extra set)$/.test(c)){const e=openEx();if(!e)return upNext();
+    mutate(ui.sel,d=>{const x=d.ex.find(y=>y.id===e.id);const l=x.sets[x.sets.length-1]||{tw:null,tr:REPS};x.sets.push({tw:l.tw==null?null:l.tw+STEP,tr:l.tr,aw:null,ar:null,done:false})});
+    ui.open=e.id;renderAll();return`Added set ${e.sets.length+1} to ${e.name}. `+upNext()}
+  if(/^(remove|delete|drop) (a |1 |one |the last |last )?set$/.test(c)){const e=openEx();if(!e)return upNext();if(e.sets.length<2)return`${e.name} has only 1 set`;
+    mutate(ui.sel,d=>{d.ex.find(y=>y.id===e.id).sets.pop()});ui.open=e.id;renderAll();return`Removed a set from ${e.name}`}
+  // next start weight / target weight for the current set
+  m=c.match(/^(?:set )?next (?:start|time|start weight)(?: weight)?(?: to| at| is)? (\d+(?:\.\d+)?)(?: (?:lbs?|pounds?))?$/);
+  if(m){const e=openEx();if(!e)return upNext();mutate(ui.sel,d=>{d.ex.find(y=>y.id===e.id).next=+m[1]});ui.open=e.id;renderAll();return`${e.name}: next start weight ${m[1]} lb`}
+  m=c.match(/^(?:set |change )?(?:target|weight|target weight)(?: to| at| is)? (\d+(?:\.\d+)?)(?: (?:lbs?|pounds?))?(?: (?:at|for) (\d+)(?: reps?)?)?$/);
+  if(m){const e=openEx();if(!e)return upNext();let i;mutate(ui.sel,d=>{const x=d.ex.find(y=>y.id===e.id);i=x.sets.findIndex(s=>!s.done);if(i<0)i=x.sets.length-1;x.sets[i].tw=+m[1];if(m[2])x.sets[i].tr=+m[2]});
+    ui.open=e.id;renderAll();return`${e.name} set ${i+1} target: ${setTxt(getDay(ui.sel).ex.find(y=>y.id===e.id).sets[i])}`}
+  // move between exercises
+  if(/^(next exercise|next lift|next one|skip|skip exercise|skip it)$/.test(c)){const ex=getDay(ui.sel).ex;if(!ex.length)return upNext();
+    const at=ex.findIndex(x=>x.id===ui.open);const rest=[...ex.slice(at+1),...ex.slice(0,at+1)];const n=rest.find(x=>x.sets.some(s=>!s.done))||rest[0];
+    ui.open=n.id;renderAll();return upNext()}
+  if(/^copy (last )?week$|^same as last week$/.test(c)){if(getDay(ui.sel).ex.length)return"This day already has exercises";
+    if(!getDay(addDays(ui.sel,-7)).ex.length)return"Nothing logged a week before this day";$("copy").click();return"Copied last week. "+upNext()}
+  if(!/\d/.test(c)){
+    m=c.match(/^(?:add|start|begin|new|open|go to|show|switch to|do|doing) (?:exercise )?(.+)$/);
+    if(m){const nm=matchName(m[1].replace(/\b(a|an|the|exercise|set|sets|of)\b/g," ").replace(/\s+/g," ").trim());if(!nm)return null;
+      const had=!!findEx(nm);const e=addExercise(nm,ui.sel,true);renderAll();return(had?"":"Added ")+e.name+". "+upNext()}
+    m=c.match(/^(?:remove|delete) (?:exercise )?(.+)$/);
+    if(m){const e=findEx(m[1]);if(!e)return`Couldn't find ${m[1]} on this day`;mutate(ui.sel,d=>{d.ex=d.ex.filter(x=>x.id!==e.id)});if(ui.open===e.id)ui.open=null;renderAll();return`Removed ${e.name}. Say undo to bring it back`}
+  }
+  return logSet(t);
+}
+function logSet(t){
   const reps=t.match(/(\d+(?:\.\d+)?)\s*(?:lbs?|pounds?)?\s*(?:at|for|times)\s*(\d+)\s*(?:reps?)?/)
           ||null;
   let w=null,r=null;
@@ -394,7 +482,7 @@ function runCommand(text){
     else{const m3=t.match(/(\d+)\s*reps?/);if(m3)r=+m3[1]}}
   if(r==null)return null;
   let name=t.replace(/\d+(\.\d+)?/g," ").replace(/\b(record|log|add|did|i|just|a|an|the|set|of|at|for|times|reps?|lbs?|pounds?|with|on|please|bodyweight|and)\b/g," ").replace(/\s+/g," ").trim();
-  if(!name){const o=getDay(ui.sel).ex.find(e=>e.id===ui.open);if(o)name=o.name}
+  if(!name){const o=openEx();if(o)name=o.name}
   if(!name)return null;
   const n=matchName(name);
   const k=ui.sel;
@@ -405,9 +493,9 @@ function runCommand(text){
   mutate(k,d=>{const x=d.ex.find(y=>y.id===e.id);idx=x.sets.findIndex(s=>!s.done);
     if(idx<0){const l=x.sets[x.sets.length-1];x.sets.push({tw:l?.tw??null,tr:l?.tr??null,aw:null,ar:null,done:false});idx=x.sets.length-1}
     const s=x.sets[idx];s.aw=w??s.tw;s.ar=r;s.done=true;});
-  if(added)undoStack.splice(undoStack.length-1,1); // one undo removes both the new exercise and the set
-  ui.open=e.id;renderAll();
-  return `${n}, set ${idx+1}: ${w!=null?w+" lb × ":""}${r} reps`;
+  if(added){undoStack.splice(undoStack.length-1,1);keepUndo()} // one undo removes both the new exercise and the set
+  ui.open=e.id;moveOnIfDone(e.id);renderAll();
+  return `${n}, set ${idx+1}: ${w!=null?w+" lb × ":""}${r} reps. `+upNext();
 }
 function doCommand(text){
   if(!text.trim())return;

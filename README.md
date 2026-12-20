@@ -8,10 +8,26 @@ A wall-calendar workout tracker that installs on iPhone as a Home Screen app.
 
 Install: open the GitHub Pages link in Safari, tap Share, then Add to Home Screen.
 
-## Log with Siri
+## Run the whole workout with Siri
 
-Opening the app with `?log=<what you said>` logs that set, for example
+Opening the app with `?log=<what you said>` runs that command, for example
 `https://imorbust-lang.github.io/workout-calendar/?log=bench%20135%20for%207`.
-An iOS Shortcut named "Log workout" (Dictate Text → URL Encode → Open URL) makes
-"Hey Siri, log workout" work. iOS opens shortcut links in Safari, not in the
-Home Screen app, so use the app in Safari when logging with Siri.
+An iOS Shortcut (Dictate Text → URL Encode → Open URLs) makes "Hey Siri, gym" work.
+
+| Say | What happens |
+|---|---|
+| today, tomorrow, yesterday, next day, previous day | pick a day |
+| friday, last friday, next tuesday, december 22nd, the 3rd | pick a day |
+| add bench press / start squat / go to bench | add or open an exercise on that day |
+| bench 135 for 7, squats 225 x 5 | log a set |
+| done / next set | finish the current set at its target |
+| did 6 | finish the current set with 6 reps |
+| target 145 for 8 | change the current set's target |
+| one more set / remove a set | add or drop a set |
+| next start 155 | set the next start weight |
+| next exercise, what's next | move on, or show what's up next |
+| copy last week | copy the exercises from 7 days earlier |
+| remove deadlift, undo | remove an exercise, undo the last change |
+
+The selected day, open exercise and undo history carry over from one command to the next.
+iOS opens shortcut links in Safari, not in the Home Screen app, so use the app in Safari when using Siri.
